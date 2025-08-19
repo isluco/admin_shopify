@@ -82,7 +82,7 @@ const APIKeysView: React.FC<APIKeysViewProps> = ({ addNotification }) => {
   
   // Estados del formulario - separados para mejor control
   const [userId, setUserId] = useState('user_123');
-  const [storeId, setStoreId] = useState('chicos_ole');
+  const [storeId, setStoreId] = useState('12028');
   const [description, setDescription] = useState('');
   const [selectedPermissions, setSelectedPermissions] = useState<string[]>([]);
   const [requestsPerDay, setRequestsPerDay] = useState(1000);
@@ -95,7 +95,7 @@ const APIKeysView: React.FC<APIKeysViewProps> = ({ addNotification }) => {
   const loadAPIKeys = async () => {
     setLoading(true);
     try {
-      const response = await fetch(`${API_BASE_URL}/all-keys?store_id=chicos_ole&page=1&limit=50`);
+      const response = await fetch(`${API_BASE_URL}/all-keys?store_id=12028&page=1&limit=50`);
       const data = await response.json();
       
       setApiKeys(data.keys || []);
@@ -258,7 +258,7 @@ const APIKeysView: React.FC<APIKeysViewProps> = ({ addNotification }) => {
   // Limpiar formulario
   const clearForm = () => {
     setUserId('user_123');
-    setStoreId('chicos_ole');
+    setStoreId('12028');
     setDescription('');
     setSelectedPermissions([]);
     setRequestsPerDay(1000);
@@ -304,7 +304,7 @@ const APIKeysView: React.FC<APIKeysViewProps> = ({ addNotification }) => {
                 <input
                   type="text"
                   value={userId}
-                  onChange={(e) => setUserId(e.target.value)}
+                  onChange={(e) => setUserId("user_123")}
                   className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm"
                   disabled={isCreatingKey}
                   required
@@ -314,8 +314,6 @@ const APIKeysView: React.FC<APIKeysViewProps> = ({ addNotification }) => {
                 <label className="block text-sm font-medium text-gray-700 mb-1">ID de Tienda *</label>
                 <input
                   type="text"
-                  value={storeId}
-                  onChange={(e) => setStoreId(e.target.value)}
                   className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm"
                   disabled={isCreatingKey}
                   required
@@ -327,8 +325,6 @@ const APIKeysView: React.FC<APIKeysViewProps> = ({ addNotification }) => {
               <label className="block text-sm font-medium text-gray-700 mb-1">Descripción *</label>
               <input
                 type="text"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
                 placeholder="Ej: API key para sistema de ventas"
                 className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm"
                 disabled={isCreatingKey}

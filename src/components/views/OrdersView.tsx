@@ -1,3 +1,5 @@
+// views/OrdersView.tsx - Actualización para incluir CreateOrderModal
+
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
@@ -19,6 +21,9 @@ import {
   CreditCard
 } from 'lucide-react';
 
+// Importar el modal de crear pedido
+import CreateOrderModal from '../modals/CreateOrderModal';
+
 // Importar los servicios API
 import { 
   apiGetOrders, 
@@ -30,7 +35,7 @@ import {
   type OrderFilters 
 } from '@/lib/api';
 
-// Interfaces TypeScript
+// Interfaces TypeScript (mantener las existentes)
 interface Product {
   name: string;
   variant: string;
@@ -64,6 +69,43 @@ interface OrdersViewProps {
   isOrderLoading: (orderId: string) => boolean;
 }
 
+// Interface para datos del nuevo pedido
+interface OrderData {
+  products: Array<{
+    id: string;
+    name: string;
+    variant: string;
+    sku: string;
+    price: number;
+    quantity: number;
+    image?: string;
+    available_quantity?: number;
+  }>;
+  customer: {
+    id?: string;
+    email: string;
+    first_name: string;
+    last_name: string;
+    phone?: string;
+  } | null;
+  notes: string;
+  tags: string[];
+  market: string;
+  currency: string;
+  discount: {
+    type: 'percentage' | 'fixed';
+    value: number;
+    reason: string;
+  } | null;
+  shipping: {
+    name: string;
+    price: number;
+  } | null;
+  tax_rate: number;
+  payment_terms: string;
+  is_paid: boolean;
+}
+
 type FilterType = 'all' | 'unprepared' | 'unpaid' | 'open' | 'archived';
 
 const OrdersView: React.FC<OrdersViewProps> = ({
@@ -75,7 +117,7 @@ const OrdersView: React.FC<OrdersViewProps> = ({
   onPrepareOrder,
   isOrderLoading
 }) => {
-  // Estados principales
+  // Estados principales (mantener los existentes)
   const [orders, setOrders] = useState<Order[]>([]);
   const [filteredOrders, setFilteredOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(false);
@@ -84,11 +126,9 @@ const OrdersView: React.FC<OrdersViewProps> = ({
   const [showStatsBar, setShowStatsBar] = useState(false);
   const [showCreateOrder, setShowCreateOrder] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  
-  // ✅ Estado para checkboxes - DENTRO del componente
   const [selectedOrders, setSelectedOrders] = useState<string[]>([]);
 
-  // ✅ Funciones para manejar checkboxes - ANTES del return
+  // Funciones para manejar checkboxes (mantener las existentes)
   const handleOrderSelect = useCallback((orderId: string, isChecked: boolean) => {
     setSelectedOrders(prev => {
       if (isChecked) {
@@ -107,11 +147,88 @@ const OrdersView: React.FC<OrdersViewProps> = ({
     }
   }, [filteredOrders]);
 
-  // ✅ Variables calculadas para el estado de los checkboxes
+  // Variables calculadas para el estado de los checkboxes
   const isAllSelected = selectedOrders.length === filteredOrders.length && filteredOrders.length > 0;
   const isIndeterminate = selectedOrders.length > 0 && selectedOrders.length < filteredOrders.length;
 
-  // ✅ Funciones para acciones en lote
+  // NUEVA FUNCIÓN: Manejar la creación de pedido
+  const handleCreateOrder = useCallback(async (orderData: OrderData) => {
+    setLoading(true);
+    try {
+      // Transformar los datos al formato de la API
+      const apiOrderData = {
+        store_id: "chicos_ole", // Ajustar según tu configuración
+        currency: orderData.currency,
+        source_name: "admin",
+        customer: orderData.customer ? {
+          email: orderData.customer.email,
+          first_name: orderData.customer.first_name,
+          last_name: orderData.customer.last_name,
+          phone: orderData.customer.phone
+        } : undefined,
+        line_items: orderData.products.map(product => ({
+          title: product.name,
+          variant_title: product.variant,
+          sku: product.sku,
+          quantity: product.quantity,
+          price: product.price.toString()
+        })),
+        tags: orderData.tags.join(','),
+        note: orderData.notes,
+        financial_status: orderData.is_paid ? 'paid' : 'pending',
+        // Calcular totales
+        subtotal_price: orderData.products.reduce((sum, p) => sum + (p.price * p.quantity), 0).toString(),
+        total_discounts: orderData.discount ? 
+          (orderData.discount.type === 'percentage' ? 
+            (orderData.products.reduce((sum, p) => sum + (p.price * p.quantity), 0) * (orderData.discount.value / 100)).toString() :
+            orderData.discount.value.toString()
+          ) : "0.00",
+        shipping_lines: orderData.shipping ? [{
+          title: orderData.shipping.name,
+          price: orderData.shipping.price.toString()
+        }] : [],
+        tax_lines: [{
+          title: "IVA",
+          rate: orderData.tax_rate.toString(),
+          price: "0.00" // Se calculará en el backend
+        }]
+      };
+
+      // Calcular total
+      const subtotal = parseFloat(apiOrderData.subtotal_price);
+      const discount = parseFloat(apiOrderData.total_discounts);
+      const shipping = orderData.shipping?.price || 0;
+      const tax = (subtotal - discount + shipping) * orderData.tax_rate;
+      apiOrderData.total_price = (subtotal - discount + shipping + tax).toString();
+
+      console.log('🚀 Creando pedido:', apiOrderData);
+
+      // Llamar a la API para crear el pedido
+      const response = await apiCreateOrder(apiOrderData);
+      
+      if (response && response.order) {
+        // Transformar la respuesta y actualizar la lista
+        const transformedOrder = transformApiOrderToOrder(response.order);
+        setOrders(prev => [transformedOrder, ...prev]);
+        
+        addNotification('Pedido creado exitosamente', 'success');
+        setShowCreateOrder(false);
+        
+        // Opcional: Abrir el detalle del nuevo pedido
+        setSelectedOrder(transformedOrder);
+      } else {
+        throw new Error('Respuesta inválida del servidor');
+      }
+
+    } catch (error: any) {
+      console.error('❌ Error creando pedido:', error);
+      addNotification(`Error al crear pedido: ${error.message || 'Error desconocido'}`, 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, [addNotification, setSelectedOrder]);
+
+  // Funciones para acciones en lote (mantener las existentes)
   const getSelectedOrdersData = useCallback(() => {
     return filteredOrders.filter(order => selectedOrders.includes(order.orderId));
   }, [filteredOrders, selectedOrders]);
@@ -138,7 +255,7 @@ const OrdersView: React.FC<OrdersViewProps> = ({
     addNotification(`Exportando ${selectedOrders.length} pedidos`, 'info');
   }, [selectedOrders, getSelectedOrdersData, addNotification]);
 
-  // Cargar pedidos
+  // Cargar pedidos (mantener función existente)
   const loadOrders = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -253,35 +370,33 @@ const OrdersView: React.FC<OrdersViewProps> = ({
     loadOrders();
   }, [loadOrders]);
 
-  // Función para obtener badge de estado de pago
+  // Funciones auxiliares (mantener las existentes)
   const getPaymentStatusBadge = (status: string) => {
     switch (status) {
       case 'paid':
-        return <span className="inline-flex px-2 text-xs font-semibold rounded-md bg-green-100 text-green-800">Pagado</span>;
+        return <span className="inline-flex px-2 py-1 text-xs font-semibold rounded-full bg-green-100 text-green-800">Pagado</span>;
       case 'pending':
-        return <span className="inline-flex px-2 text-xs font-semibold rounded-md bg-yellow-100 text-yellow-800">Pendiente</span>;
+        return <span className="inline-flex px-2 py-1 text-xs font-semibold rounded-full bg-yellow-100 text-yellow-800">Pendiente</span>;
       case 'refunded':
-        return <span className="inline-flex px-2 text-xs font-semibold rounded-md bg-red-100 text-red-800">Reembolsado</span>;
+        return <span className="inline-flex px-2 py-1 text-xs font-semibold rounded-full bg-red-100 text-red-800">Reembolsado</span>;
       default:
-        return <span className="inline-flex px-2 text-xs font-semibold rounded-md bg-gray-100 text-gray-800">Desconocido</span>;
+        return <span className="inline-flex px-2 py-1 text-xs font-semibold rounded-full bg-gray-100 text-gray-800">Desconocido</span>;
     }
   };
 
-  // Función para obtener badge de estado de cumplimiento
   const getFulfillmentStatusBadge = (status: string) => {
     switch (status) {
       case 'fulfilled':
-        return <span className="inline-flex px-2 text-xs font-semibold rounded-md bg-green-100 text-green-800">Preparado</span>;
+        return <span className="inline-flex px-2 py-1 text-xs font-semibold rounded-full bg-green-100 text-green-800">Preparado</span>;
       case 'unfulfilled':
-        return <span className="inline-flex px-2 text-xs font-semibold rounded-md bg-yellow-100 text-yellow-800">No Preparado</span>;
+        return <span className="inline-flex px-2 py-1 text-xs font-semibold rounded-full bg-yellow-100 text-yellow-800">No Preparado</span>;
       case 'partial':
-        return <span className="inline-flex px-2 text-xs font-semibold rounded-md bg-blue-100 text-blue-800">Parcialmente preparado</span>;
+        return <span className="inline-flex px-2 py-1 text-xs font-semibold rounded-full bg-blue-100 text-blue-800">Parcialmente preparado</span>;
       default:
-        return <span className="inline-flex px-2 text-xs font-semibold rounded-md bg-gray-100 text-gray-800">Desconocido</span>;
+        return <span className="inline-flex px-2 py-1 text-xs font-semibold rounded-full bg-gray-100 text-gray-800">Desconocido</span>;
     }
   };
 
-  // Formatear fecha
   const formatDate = (dateString: string) => {
     const date = new Date(dateString);
     return date.toLocaleDateString('es-ES', {
@@ -291,7 +406,6 @@ const OrdersView: React.FC<OrdersViewProps> = ({
     });
   };
 
-  // Formatear precio
   const formatPrice = (price: number) => {
     return new Intl.NumberFormat('es-MX', {
       style: 'currency',
@@ -299,18 +413,9 @@ const OrdersView: React.FC<OrdersViewProps> = ({
     }).format(price);
   };
 
-  // Barra de estadísticas
+  // Componentes internos (mantener los existentes con una pequeña actualización)
   const StatsBar = () => {
     if (!showStatsBar) return null;
-
-    const stats = {
-      today: orders.filter(o => new Date(o.date).toDateString() === new Date().toDateString()).length,
-      orders: orders.length,
-      items: orders.reduce((sum, order) => sum + order.items, 0),
-      returns: 0,
-      prepared: orders.filter(o => o.fulfillmentStatus === 'fulfilled').length,
-      delivered: orders.filter(o => o.fulfillmentStatus === 'fulfilled').length
-    };
 
     return (
       <div className="bg-white border-b border-gray-200 px-4 py-3">
@@ -323,28 +428,28 @@ const OrdersView: React.FC<OrdersViewProps> = ({
             <X size={16} />
           </button>
         </div>
-        <div className="grid bg-white rounded-md p-2  grid-cols-6 gap-4 text-center">
-          <div className="border-l border-gray-200">
+        <div className="grid grid-cols-6 gap-4 text-center">
+          <div>
             <div className="text-lg font-bold">{stats.today}</div>
             <div className="text-xs text-gray-600">Hoy</div>
           </div>
-          <div className="border-l border-gray-200">
+          <div>
             <div className="text-lg font-bold">{stats.orders}</div>
             <div className="text-xs text-gray-600">Pedidos</div>
           </div>
-          <div className="border-l border-gray-200">
+          <div>
             <div className="text-lg font-bold">{stats.items}</div>
             <div className="text-xs text-gray-600">Artículos</div>
           </div>
-          <div className="border-l border-gray-200">
+          <div>
             <div className="text-lg font-bold">{stats.returns}</div>
             <div className="text-xs text-gray-600">Devoluciones</div>
           </div>
-          <div className="border-l border-gray-200">
+          <div>
             <div className="text-lg font-bold">{stats.prepared}</div>
             <div className="text-xs text-gray-600">Preparados</div>
           </div>
-          <div className="border-l border-gray-200">
+          <div>
             <div className="text-lg font-bold">{stats.delivered}</div>
             <div className="text-xs text-gray-600">Entregados</div>
           </div>
@@ -355,7 +460,7 @@ const OrdersView: React.FC<OrdersViewProps> = ({
 
   // Filtros de pedidos
   const OrderFilters = () => (
-    <div className="bg-white px-4 py-2 content-module mx-4 mt-5">
+    <div className="bg-white border-b border-gray-200 px-4 py-2 content-module mt-5">
       <div className="flex items-center justify-between">
         <div className="flex items-center space-x-1">
           {[
@@ -400,12 +505,7 @@ const OrdersView: React.FC<OrdersViewProps> = ({
       <div className="bg-white border-gray-200 px-4 py-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center space-x-3">
-            <h1 className="text-lg font-semibold w-30">
-              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
-                <path fillRule="evenodd" d="M4.976 1.5a2.75 2.75 0 0 0-2.72 2.347l-.662 4.46a9 9 0 0 0-.094 1.282v1.661a3.25 3.25 0 0 0 3.25 3.25h6.5a3.25 3.25 0 0 0 3.25-3.25v-1.66q0-.645-.095-1.283l-.66-4.46a2.75 2.75 0 0 0-2.72-2.347h-6.05Zm-1.237 2.567a1.25 1.25 0 0 1 1.237-1.067h6.048c.62 0 1.146.454 1.237 1.067l.583 3.933h-2.484c-.538 0-1.015.344-1.185.855l-.159.474a.25.25 0 0 1-.237.171h-1.558a.25.25 0 0 1-.237-.17l-.159-.475a1.25 1.25 0 0 0-1.185-.855h-2.484zm-.738 5.433-.001.09v1.66c0 .966.784 1.75 1.75 1.75h6.5a1.75 1.75 0 0 0 1.75-1.75v-1.75h-2.46l-.1.303a1.75 1.75 0 0 1-1.66 1.197h-1.56a1.75 1.75 0 0 1-1.66-1.197l-.1-.303h-2.46Z"></path>
-              </svg>
-                Pedidos
-              </h1>
+            <h1 className="text-lg font-semibold">Pedidos</h1>
             <select className="border border-gray-300 rounded-md px-2 py-1 text-xs">
               <option>Todas las sucursales</option>
               <option>Principal</option>
@@ -452,9 +552,9 @@ const OrdersView: React.FC<OrdersViewProps> = ({
 
       {/* Barra de acciones para elementos seleccionados */}
       {selectedOrders.length > 0 && (
-        <div className="bg-gray-50 mx-4 px-4 py-3 flex items-center justify-between">
+        <div className="bg-blue-50 border border-blue-200 px-4 py-3 flex items-center justify-between">
           <div className="flex items-center space-x-2">
-            <span className="text-sm font-medium text-black-900">
+            <span className="text-sm font-medium text-blue-900">
               {selectedOrders.length} pedido(s) seleccionado(s)
             </span>
             <button
@@ -466,73 +566,29 @@ const OrdersView: React.FC<OrdersViewProps> = ({
           </div>
           <div className="flex items-center space-x-2">
             <button 
-              className="bg-black text-white px-3 py-1 rounded text-sm hover:bg-blue-700"
+              onClick={handleBulkMarkAsPaid}
+              className="bg-blue-600 text-white px-3 py-1 rounded text-sm hover:bg-blue-700"
             >
-              Imprimir notas de entrega
+              Marcar como pagados
             </button>
             <button 
               onClick={handleBulkPrepare}
-              className="bg-black text-white px-3 py-1 rounded text-sm hover:bg-blue-700">
-              Marcar como preparado
+              className="bg-green-600 text-white px-3 py-1 rounded text-sm hover:bg-green-700"
+            >
+              Preparar pedidos
             </button>
-
-            <button className="bg-black text-white px-3 py-1 rounded text-sm hover:bg-green-700">
-              Capturar pagos
-            </button>
-         
-         {/*   
-            <button className="bg-green-600 text-white px-3 py-1 rounded text-sm hover:bg-green-700">
-              Solicitar preparación de pedidos
-            </button>
-
-            <button className="bg-green-600 text-white px-3 py-1 rounded text-sm hover:bg-green-700">
-              Cancelar solicitudes de preparacion de pedidos
-            </button>
-
-            <button className="bg-green-600 text-white px-3 py-1 rounded text-sm hover:bg-green-700">
-              Marcar como no preparado
-            </button>
-
-            <button className="bg-green-600 text-white px-3 py-1 rounded text-sm hover:bg-green-700">
-              Cambiar sucursal de preparación de pedidos
-            </button>
-
-            <button className="bg-green-600 text-white px-3 py-1 rounded text-sm hover:bg-green-700">
-              Archivar pedidos
-            </button>
-            <button className="bg-green-600 text-white px-3 py-1 rounded text-sm hover:bg-green-700">
-              Desarchivar pedidos
-            </button>
-
-            <button className="bg-green-600 text-white px-3 py-1 rounded text-sm hover:bg-green-700">
-              Cancelar pedidos
-            </button>
-
-            <button className="bg-green-600 text-white px-3 py-1 rounded text-sm hover:bg-green-700">
-              Agregar etiquetas
-            </button>
-
-            <button className="bg-green-600 text-white px-3 py-1 rounded text-sm hover:bg-green-700">
-              Eliminar etiquetas
-            </button>
-
-
-
             <button 
               onClick={handleBulkExport}
               className="bg-gray-600 text-white px-3 py-1 rounded text-sm hover:bg-gray-700"
             >
               Exportar seleccionados
             </button>
-
-
-            */}
           </div>
         </div>
       )}
 
       {/* Contenido principal */}
-      <div className="px-4">
+      <div className="p-4">
         {error && (
           <div className="mb-4 p-3 bg-yellow-50 border border-yellow-200 rounded-md">
             <div className="flex items-center space-x-2">
@@ -558,7 +614,7 @@ const OrdersView: React.FC<OrdersViewProps> = ({
             <table className="w-full">
               <thead className="bg-gray-50">
                 <tr>
-                  <th className="px-4 py-2 text-left">
+                  <th className="px-4 py-3 text-left">
                     <input
                       type="checkbox"
                       checked={isAllSelected}
@@ -569,16 +625,16 @@ const OrdersView: React.FC<OrdersViewProps> = ({
                       className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
                     />
                   </th>
-                  <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Pedido</th>
-                  <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Fecha</th>
-                  <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Cliente</th>
-                  <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Canal</th>
-                  <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Total</th>
-                  <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Estado Pago</th>
-                  <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Estado Entrega</th>
-                  <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Elementos</th>
-                  <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Entrega</th>
-                  <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Etiquetas</th>
+                  <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Pedido</th>
+                  <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Fecha</th>
+                  <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Cliente</th>
+                  <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Canal</th>
+                  <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Total</th>
+                  <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Estado Pago</th>
+                  <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Estado Entrega</th>
+                  <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Elementos</th>
+                  <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Entrega</th>
+                  <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Etiquetas</th>
                 </tr>
               </thead>
               <tbody className="bg-white divide-y divide-gray-200">
@@ -629,17 +685,17 @@ const OrdersView: React.FC<OrdersViewProps> = ({
                           <span className="text-gray-400 text-xs">-</span>
                         ) : order.tags.length <= 1 ? (
                           order.tags.map((tag, index) => (
-                            <span key={index} className="bg-gray-100 text-gray-800 px-1 py-0.5 rounded-md text-xs truncate max-w-16">
+                            <span key={index} className="bg-gray-100 text-gray-800 px-1 py-0.5 rounded text-xs truncate max-w-16">
                               {tag}
                             </span>
                           ))
                         ) : (
                           <>
-                            <span className="bg-gray-100 text-gray-800 px-1 py-0.5 rounded-md text-xs truncate max-w-12">
+                            <span className="bg-gray-100 text-gray-800 px-1 py-0.5 rounded text-xs truncate max-w-12">
                               {order.tags[0].substring(0, 8)}...
                             </span>
                             <span 
-                              className="bg-gray-200 text-gray-600 px-1 py-0.5 rounded-md text-xs cursor-help"
+                              className="bg-gray-200 text-gray-600 px-1 py-0.5 rounded text-xs cursor-help"
                               title={order.tags.join(', ')}
                             >
                               +{order.tags.length - 1}
@@ -656,22 +712,13 @@ const OrdersView: React.FC<OrdersViewProps> = ({
         )}
       </div>
 
-      {/* Modal de crear pedido placeholder */}
-      {showCreateOrder && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white rounded-md max-w-4xl w-full max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between p-4 border-b border-gray-200">
-              <h2 className="text-lg font-semibold">Crear pedido</h2>
-              <button onClick={() => setShowCreateOrder(false)}>
-                <X size={16} />
-              </button>
-            </div>
-            <div className="p-4">
-              <p className="text-gray-600 text-xs">Modal de crear pedido - Por implementar completamente</p>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* NUEVO: Modal de crear pedido */}
+      <CreateOrderModal
+        isOpen={showCreateOrder}
+        onClose={() => setShowCreateOrder(false)}
+        onSubmit={handleCreateOrder}
+        addNotification={addNotification}
+      />
     </div>
   );
 };
